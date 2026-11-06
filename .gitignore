@@ -32,4 +32,5 @@ checkpoints/
 # White-matter validation outputs (case IDs, patient slices) — keep local
 wm_manual_roi/
 wm_manual_roi_orbit/
+wm_ted/
 .playwright-mcp/
