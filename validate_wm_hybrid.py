@@ -38,7 +38,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     p.add_argument("--ann", required=True)
     p.add_argument("--dicom")
-    p.add_argument("--lwbna", default="models/brain_lwbna_best.pt")
+    p.add_argument("--lwbna", default="models/brain_unet_best.pt")
     p.add_argument("--out", required=True)
     p.add_argument("--exclude", nargs="*", default=[], help="case prefixes to skip, e.g. 182_")
     p.add_argument("--erode", type=int, default=3)

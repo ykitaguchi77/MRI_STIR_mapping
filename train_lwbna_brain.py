@@ -23,6 +23,9 @@ import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 
 from lwbna_unet import LWBNAUNet
+from unet import UNet
+
+ARCHS = {"unet": UNet, "lwbna": LWBNAUNet}
 
 
 class BrainSegDS(Dataset):
@@ -30,8 +33,11 @@ class BrainSegDS(Dataset):
     and <root>/masks/<split>. Images are scaled to [0, 1]; masks to {0, 1}.
     With augment=True, applies a random horizontal flip and brightness jitter."""
 
-    def __init__(self, root: str, split: str, imgsz: int = 256, augment: bool = False):
+    def __init__(self, root: str, split: str, imgsz: int = 256, augment: bool = False,
+                 exclude: set[str] | None = None):
         self.imgs = sorted(glob.glob(str(Path(root) / "images" / split / "*.png")))
+        if exclude:
+            self.imgs = [p for p in self.imgs if Path(p).name.split("_")[0] not in exclude]
         self.root = Path(root)
         self.split = split
         self.imgsz = imgsz
@@ -79,9 +85,12 @@ def dice_score(logits, target, eps=1.0):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Train LWBNA-UNet to segment the cerebrum")
+    ap = argparse.ArgumentParser(description="Train a brain segmenter on STIR")
     ap.add_argument("--data", required=True, help="dataset dir (images/ + masks/)")
-    ap.add_argument("--out", default="runs/lwbna_brain", help="where to save best.pt")
+    ap.add_argument("--arch", choices=sorted(ARCHS), default="unet")
+    ap.add_argument("--exclude-ids", help="text file of patient IDs to drop from train and val")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out", default="runs/unet_brain", help="where to save best.pt")
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--lr", type=float, default=1e-3)
@@ -93,13 +102,21 @@ def main():
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
 
-    tr = BrainSegDS(args.data, "train", args.imgsz, augment=True)
-    va = BrainSegDS(args.data, "val", args.imgsz, augment=False)
-    print(f"train {len(tr)} | val {len(va)} | device {dev}")
+    torch.manual_seed(args.seed); np.random.seed(args.seed)
+    exclude = set()
+    if args.exclude_ids:
+        exclude = {l.strip() for l in open(args.exclude_ids) if l.strip() and not l.startswith("#")}
+    tr = BrainSegDS(args.data, "train", args.imgsz, augment=True, exclude=exclude)
+    va = BrainSegDS(args.data, "val", args.imgsz, augment=False, exclude=exclude)
+    n_pat = lambda ds: len({Path(p).name.split("_")[0] for p in ds.imgs})
+    print(f"arch {args.arch} | excluded {len(exclude)} patient IDs | "
+          f"train {len(tr)} imgs / {n_pat(tr)} pts | val {len(va)} imgs / {n_pat(va)} pts | device {dev}")
+    (out / "split.txt").write_text("\n".join(["# train"] + [Path(p).name for p in tr.imgs] +
+                                             ["# val"] + [Path(p).name for p in va.imgs]))
     tl = DataLoader(tr, batch_size=args.batch, shuffle=True, num_workers=4, drop_last=True)
     vl = DataLoader(va, batch_size=args.batch, shuffle=False, num_workers=4)
 
-    model = LWBNAUNet(in_channels=1, num_classes=1).to(dev)
+    model = ARCHS[args.arch](in_channels=1, num_classes=1).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
     scaler = torch.amp.GradScaler(dev)
@@ -134,7 +151,8 @@ def main():
         if vdice > best:
             best, bad = vdice, 0
             torch.save({"model": model.state_dict(), "val_dice": best,
-                        "arch": "LWBNAUNet", "in_channels": 1, "num_classes": 1},
+                        "arch": args.arch, "in_channels": 1, "num_classes": 1,
+                        "epoch": ep, "excluded_ids": sorted(exclude)},
                        out / "best.pt")
         else:
             bad += 1

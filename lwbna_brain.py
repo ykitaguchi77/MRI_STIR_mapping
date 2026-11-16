@@ -15,6 +15,7 @@ from scipy import ndimage
 
 import sir_analysis as S
 from lwbna_unet import LWBNAUNet
+from unet import UNet
 
 
 def window8(sl: np.ndarray) -> np.ndarray:
@@ -26,15 +27,27 @@ def window8(sl: np.ndarray) -> np.ndarray:
 
 
 class LWBNABrainSegmenter:
-    """Loads a trained LWBNA-UNet and segments the cerebrum on STIR slices.
+    """Loads a trained LWBNA-UNet or vanilla U-Net (chosen by the checkpoint's
+    "arch") and segments the cerebrum on STIR slices.
     Drop-in replacement for SAM2BrainSegmenter (same `brain_mask` signature)."""
 
     def __init__(self, weights: str, device: str | None = None,
-                 imgsz: int = 256, thr: float = 0.5):
+                 imgsz: int = 256, thr: float = 0.5, postprocess: str = "largest"):
+        """postprocess: "largest" (default) = keep the largest connected component and
+        fill holes; "none" = the thresholded output as is.
+        Production (2026-11-15) = models/brain_unet_best.pt (copy of
+        runs/unet_brain_hitl_r8/best.pt, trained on HITL labels that keep separate islands
+        such as the temporal poles) with "largest", which drops those islands and stray
+        false positives. Pass "none" to keep the islands."""
+        if postprocess not in ("none", "largest"):
+            raise ValueError(postprocess)
+        self.postprocess = postprocess
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         ckpt = torch.load(weights, map_location=self.device, weights_only=False)
-        self.model = LWBNAUNet(in_channels=ckpt.get("in_channels", 1),
-                               num_classes=ckpt.get("num_classes", 1)).to(self.device)
+        # old LWBNA checkpoints store arch "LWBNAUNet" (or nothing)
+        arch = UNet if ckpt.get("arch") == "unet" else LWBNAUNet
+        self.model = arch(in_channels=ckpt.get("in_channels", 1),
+                          num_classes=ckpt.get("num_classes", 1)).to(self.device)
         self.model.load_state_dict(ckpt["model"])
         self.model.eval()
         self.imgsz = imgsz
@@ -43,8 +56,8 @@ class LWBNABrainSegmenter:
     def brain_mask(self, stir: np.ndarray, slice_idx: int):
         """Segment the cerebrum on one slice. Returns a 3D boolean mask (True on
         slice_idx), or None if nothing is found. Pipeline: window to 8-bit ->
-        resize to the model size -> sigmoid -> threshold -> resize back -> keep
-        the largest connected component and fill holes."""
+        resize to the model size -> sigmoid -> threshold -> resize back
+        (-> largest connected component + fill holes if postprocess="largest")."""
         sl = stir[:, :, slice_idx]
         H, W = sl.shape
         x = window8(sl).astype(np.float32) / 255.0
@@ -58,11 +71,12 @@ class LWBNABrainSegmenter:
             m = cv2.resize(m.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST) > 0
         if m.sum() == 0:
             return None
-        lbl, n = ndimage.label(m)              # keep only the largest blob
-        if n > 1:
-            sizes = ndimage.sum(np.ones_like(lbl), lbl, range(1, n + 1))
-            m = lbl == int(np.argmax(sizes)) + 1
-        m = ndimage.binary_fill_holes(m)
+        if self.postprocess == "largest":
+            lbl, n = ndimage.label(m)          # keep only the largest blob
+            if n > 1:
+                sizes = ndimage.sum(np.ones_like(lbl), lbl, range(1, n + 1))
+                m = lbl == int(np.argmax(sizes)) + 1
+            m = ndimage.binary_fill_holes(m)
         out = np.zeros(stir.shape, dtype=bool)
         out[:, :, slice_idx] = m
         return out

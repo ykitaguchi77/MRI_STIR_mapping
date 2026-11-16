@@ -1,0 +1,18 @@
+/* additions for the brain-label HITL page (style.css is the Eyelid HITL stylesheet) */
+#sidebar { width: 280px; overflow-y: auto; }
+#item-list { list-style: none; margin: 0; padding: 0; max-height: 34vh; overflow-y: auto;
+  font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+#item-list li { padding: 2px 4px; cursor: pointer; display: flex; justify-content: space-between; }
+#item-list li:hover { background: rgba(255, 255, 255, 0.08); }
+#item-list li.current { background: rgba(255, 159, 10, 0.25); }
+#item-list li.corrected .st { color: #34c759; }
+#item-list li.excluded .st { color: #ff453a; }
+#exclude-btn { background: #5a2a2a; }
+#ref.active, #fill.active { outline: 2px solid #64d2ff; }
+#source-btn.sam2 { background: #1f4a5a; outline: 2px solid #64d2ff; }
+#poly-list { list-style: none; margin: 4px 0; padding: 0; }
+#poly-list .poly-item { display: flex; justify-content: space-between; padding: 3px 8px; cursor: pointer;
+  border: 1px solid transparent; border-radius: 4px; font-size: 12px; }
+#poly-list .poly-item:hover { background: rgba(255, 255, 255, 0.08); }
+#poly-list .poly-item.active { border-color: #ff9f0a; background: rgba(255, 159, 10, 0.15); }
+#add-island-btn { width: 100%; margin-bottom: 8px; }

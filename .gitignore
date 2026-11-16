@@ -34,3 +34,8 @@ wm_manual_roi/
 wm_manual_roi_orbit/
 wm_ted/
 .playwright-mcp/
+
+# White-matter TED validation outputs (per-case CSVs)
+wm_ted_*/
+# New production weights (124 MB, over the GitHub file limit) — kept local
+models/brain_unet_best.pt

@@ -161,7 +161,10 @@ def histogram_wm_peak(v: np.ndarray, n_bins: int = 128, smooth_sigma: float = 2.
     (same peak search as sir_analysis.extract_white_matter_reference, but the
     peak position is returned instead of the valley-to-valley band mean).
     With return_range=True also returns (lo, hi): the half-maximum width of that
-    peak, i.e. the intensities of the pixels that make up the peak."""
+    peak, cut at the valley if the histogram starts to rise again first (a low
+    white-matter peak next to a taller grey-matter peak would otherwise extend
+    its range across the grey matter), i.e. the intensities of the pixels that
+    make up the peak."""
     lo, hi = np.percentile(v, (1.0, 99.0))
     core = v[(v >= lo) & (v <= hi)]
     hist, edges = np.histogram(core, bins=n_bins, range=(lo, hi))
@@ -173,10 +176,10 @@ def histogram_wm_peak(v: np.ndarray, n_bins: int = 128, smooth_sigma: float = 2.
         return float(centers[i])
     half = hs[i] / 2
     a = i
-    while a > 0 and hs[a - 1] >= half:
+    while a > 0 and half <= hs[a - 1] <= hs[a]:
         a -= 1
     b = i
-    while b < n_bins - 1 and hs[b + 1] >= half:
+    while b < n_bins - 1 and half <= hs[b + 1] <= hs[b]:
         b += 1
     return float(centers[i]), (float(edges[a]), float(edges[b + 1]))
 
@@ -190,27 +193,60 @@ def dark_fraction(v: np.ndarray, rel: float = 0.35) -> float:
     return float(100 * np.mean(v < rel * np.median(v)))
 
 
+def core_erode_pixels(shape, pixel_mm: float | None = None, core_mm: float = 0.7) -> int:
+    """Pixels to shave off the WM class so that only the plateau (pure WM) is
+    left: `core_mm` in pixels, at least 1. Without the pixel size the image
+    size stands in for it (1 px at 256, 2 px at 512: both 0.7 mm in this data)."""
+    if pixel_mm:
+        return max(1, int(round(core_mm / pixel_mm)))
+    return max(1, int(round(shape[0] / 256)))
+
+
 def wm_reference_hybrid(sl: np.ndarray, brain2d: np.ndarray, erode: int = 3,
                         max_disagree: float = 0.15, mad_k: float | None = 3.5,
-                        max_dark_pct: float = 2.0) -> dict:
-    """Histogram WM peak, falling back to the tied-GMM mode when the two differ
-    by more than `max_disagree` (relative). Returns the chosen value, both
-    estimates, `fallback` (True = GMM used; worth a look in QC) and masks:
+                        max_dark_pct: float = 2.0, pixel_mm: float | None = None,
+                        core_mm: float = 0.7, min_core_px: int = 50) -> dict:
+    """White-matter reference on one slice.
+
+    `wm` = median of the WM core: the tied-GMM WM class with its rim shaved off
+    by `core_mm` (4-neighbour erosion; see core_erode_pixels). The rim pixels
+    are part grey matter (partial volume): on 1172 development slices the
+    median drops 4.5% with the first 0.7 mm and <1% per step after that, and
+    keeps rising ~6% per pixel when the class is grown instead.
+    If the core has fewer than `min_core_px` x (pixels shaved)^2 pixels
+    (`core_ok` False: too little WM on the slice), `wm` falls back to
+    `wm_hybrid` and should not be trusted.
+
+    `wm_hybrid` = the previous definition: histogram WM peak, or the tied-GMM
+    mode when the two differ by more than `max_disagree` (`fallback` True).
+
+    Masks:
       used_mask  pixels fed to the estimate (eroded brain, MAD inliers)
-      wm_mask    GMM WM class — used for display whichever value is chosen
-                 (a clean anatomical WM region)
-      peak_mask  pixels under the histogram peak (half-maximum width); the
-                 literal basis of the peak value, but ragged at the WM edge"""
+      wm_mask    GMM WM class
+      core_mask  wm_mask minus its rim
+      peak_mask  pixels under the histogram peak (half-maximum width, cut at
+                 the valley)
+      value_mask the mask behind `wm`: core_mask if core_ok, otherwise the
+                 mask behind wm_hybrid — show this one in QC"""
     peak, (lo, hi) = histogram_wm_peak(brain_values(sl, brain2d, erode), return_range=True)
     g = wm_reference(sl, brain2d, mode="tied", erode=erode, mad_k=mad_k)
     fallback = abs(peak / g["wm_mode"] - 1) > max_disagree
     dark = dark_fraction(sl[g["used_mask"]])
     peak_mask = g["used_mask"] & (sl >= lo) & (sl <= hi)
-    return {"wm": g["wm_mode"] if fallback else peak, "wm_peak": peak,
+    hybrid = g["wm_mode"] if fallback else peak
+    core_px = core_erode_pixels(sl.shape, pixel_mm, core_mm)
+    core_mask = ndimage.binary_erosion(g["wm_mask"], iterations=core_px)
+    core_n = int(core_mask.sum())
+    core_ok = core_n >= min_core_px * core_px ** 2
+    wm_core = float(np.median(sl[core_mask])) if core_n else float("nan")
+    return {"wm": wm_core if core_ok else hybrid, "wm_core": wm_core, "core_ok": bool(core_ok),
+            "core_px": core_px, "core_n": core_n, "wm_hybrid": hybrid, "wm_peak": peak,
             "wm_gmm": g["wm_mode"], "fallback": bool(fallback), "peak_range": (lo, hi),
             "dark_pct": dark, "contaminated": bool(dark > max_dark_pct),
             "used_mask": g["used_mask"],
-            "wm_mask": g["wm_mask"], "peak_mask": peak_mask, "gmm": g}
+            "wm_mask": g["wm_mask"], "core_mask": core_mask, "peak_mask": peak_mask,
+            "value_mask": core_mask if core_ok else (g["wm_mask"] if fallback else peak_mask),
+            "gmm": g}
 
 
 def main():
@@ -219,7 +255,7 @@ def main():
     p.add_argument("--dicom", required=True, help="folder with the STIR DICOM files")
     p.add_argument("--series", help="DICOM filename prefix of the series")
     p.add_argument("--slice", type=int, required=True, help="slice index (0-based)")
-    p.add_argument("--lwbna", default="models/brain_lwbna_best.pt")
+    p.add_argument("--lwbna", default="models/brain_unet_best.pt")
     p.add_argument("--erode", type=int, default=3)
     p.add_argument("--max-disagree", type=float, default=0.15)
     p.add_argument("--out", help="output prefix for the QC image and masks")
@@ -227,16 +263,20 @@ def main():
 
     import sir_analysis as S
     from lwbna_brain import LWBNABrainSegmenter
-    vol, _ = S.load_dicom_series(args.dicom, args.series)
+    vol, aff = S.load_dicom_series(args.dicom, args.series)
     z = args.slice
     brain = LWBNABrainSegmenter(args.lwbna).brain_mask(vol, z)
     if brain is None:
         raise SystemExit("no brain found on this slice")
     sl = vol[:, :, z].astype(float)
-    r = wm_reference_hybrid(sl, brain[:, :, z], erode=args.erode, max_disagree=args.max_disagree)
-    print(f"slice {z}: WM = {r['wm']:.1f}  ({'GMM fallback' if r['fallback'] else 'histogram peak'}; "
-          f"peak {r['wm_peak']:.1f}, GMM mode {r['wm_gmm']:.1f}; "
+    r = wm_reference_hybrid(sl, brain[:, :, z], erode=args.erode, max_disagree=args.max_disagree,
+                            pixel_mm=float(aff[0, 0]))
+    print(f"slice {z}: WM = {r['wm']:.1f}  (median of the WM core: {r['core_n']} pixels, "
+          f"WM class minus {r['core_px']} px; peak {r['wm_peak']:.1f}, GMM mode {r['wm_gmm']:.1f}; "
           f"{int(r['used_mask'].sum())} pixels used, {int(r['wm_mask'].sum())} in the WM class)")
+    if not r["core_ok"]:
+        print("WARNING: too little white matter on this slice - WM core too small; "
+              "the value is the histogram/GMM estimate. Do not use this value.")
     if r["contaminated"]:
         print(f"WARNING: {r['dark_pct']:.1f}% of the pixels are very dark - the ROI probably "
               "includes sinus / orbit / scalp. Do not use this value.")
@@ -245,7 +285,9 @@ def main():
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
         np.savez_compressed(f"{args.out}_masks.npz", used_mask=r["used_mask"],
-                            wm_mask=r["wm_mask"], peak_mask=r["peak_mask"],
+                            wm_mask=r["wm_mask"], core_mask=r["core_mask"],
+                            value_mask=r["value_mask"], peak_mask=r["peak_mask"],
+                            core_ok=r["core_ok"], wm_hybrid=r["wm_hybrid"],
                             slice=z, wm=r["wm"], dark_pct=r["dark_pct"],
                             contaminated=r["contaminated"],
                             fallback=r["fallback"])
@@ -255,10 +297,10 @@ def main():
             a.axis("off")
         rgba = np.zeros(sl.shape + (4,))
         rgba[r["used_mask"]] = (1.0, 0.9, 0.2, 0.25)
-        rgba[r["wm_mask"]] = (0.2, 0.5, 1.0, 0.55)
+        rgba[r["value_mask"]] = (0.2, 0.5, 1.0, 0.6)
         ax[1].imshow(rgba)
-        ax[1].set_title(f"WM {r['wm']:.0f} ({'GMM' if r['fallback'] else 'peak'}); "
-                        "yellow = used, blue = WM (GMM class)", fontsize=9)
+        ax[1].set_title(f"WM {r['wm']:.0f} ({'WM core' if r['core_ok'] else 'core too small'}); "
+                        "yellow = candidates, blue = pixels behind the value", fontsize=9)
         fig.tight_layout()
         fig.savefig(f"{args.out}.png", dpi=110)
         print(f"Saved {args.out}.png and {args.out}_masks.npz")

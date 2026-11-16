@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Brain label HITL</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/brain.css" />
+  <script src="https://cdn.jsdelivr.net/npm/konva@9/konva.min.js"></script>
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="left">
+        <span class="badge">脳ラベル修正</span>
+        <button id="prev-btn" title="前の画像 (,)">←</button>
+        <span id="progress">0 / 0</span>
+        <button id="next-btn" title="次の画像 (.)">→</button>
+        <button id="next-todo-btn" title="未完了の次の画像へ">未完了へ ⇥</button>
+        <span id="item-name" class="mono small"></span>
+      </div>
+      <div class="right">
+        <span id="status" class="muted"></span>
+        <span id="source-label" class="muted small"></span>
+        <button id="source-btn" title="元ポリゴンを U-Net（新）と旧ラベル（SAM2）で切り替える。編集内容は元ごとに保持され、もう一度押すか Ctrl+Z で戻せる">元を旧ラベル（SAM2）に切替</button>
+        <button id="reset-btn" title="今の元ポリゴン（U-Net か旧ラベル）の初期状態に戻す">初期に戻す</button>
+        <button id="exclude-btn" title="学習から除外（脳が評価できない・画像が不適切など）">除外して次へ</button>
+        <button id="submit-btn">保存して次へ →</button>
+      </div>
+    </header>
+
+    <div id="body">
+      <nav id="toolbar">
+        <button class="tool" data-tool="select" title="選択・編集 (V)">▢</button>
+        <button class="tool" data-tool="polygon" title="ポリゴン描画 (P)">⬡</button>
+        <button class="tool" data-tool="pan" title="移動 (space)">✋</button>
+        <hr />
+        <button id="undo" title="元に戻す (Ctrl+Z)">↶</button>
+        <button id="redo" title="やり直し (Ctrl+Y)">↷</button>
+        <button id="delete" title="選択図形を削除 (Del)">🗑</button>
+        <button id="fit" title="全体表示 (F)">⤢</button>
+        <button id="maximize" title="ウィンドウいっぱいに最大化">⛶</button>
+        <button id="fill" title="塗りつぶし表示の切替">🎨</button>
+        <button id="ref" title="旧ラベル（SAM2）の点線表示の切替">◌</button>
+      </nav>
+
+      <main id="canvas-wrap"><div id="canvas"></div>
+        <div id="hint" class="hint"></div>
+        <div id="loading-overlay" class="hidden">読み込み中…</div>
+      </main>
+
+      <aside id="sidebar">
+        <h2>クラス</h2>
+        <ul id="class-list"></ul>
+        <ul id="poly-list"></ul>
+        <button id="add-island-btn" title="同じ大脳クラスに別のポリゴン（飛び地）を追加して描く (P)">＋ 飛び地を追加</button>
+        <p class="muted small">オレンジ実線＝編集中のマスク（初期値は右上「元」に表示のモデル予測）。<br>
+          水色点線＝参照ラベル（右上「元」の切替先と同じ。参考・編集不可、◌で切替）。<br>
+          大脳は<strong>側頭葉を含めて</strong>囲む。島が分かれていれば複数ポリゴン可。<br>
+          後方スライスは正中の脳幹も含める。<strong>海綿静脈洞・トルコ鞍・副鼻腔は含めない</strong> →
+          <a href="/reference/reference_brainstem.png" target="_blank" style="color:#64d2ff">見本（脳幹）</a>
+          ／ <a href="/reference/reference_cavernous.png" target="_blank" style="color:#64d2ff">見本（海綿静脈洞レベル）</a></p>
+        <div id="image-adjust">
+          <label>明るさ <span id="brightness-val" class="mono small">0</span>
+            <input type="range" id="brightness" min="-100" max="100" value="0" /></label>
+          <label>コントラスト <span id="contrast-val" class="mono small">0</span>
+            <input type="range" id="contrast" min="-100" max="100" value="0" /></label>
+          <button id="reset-adjust" class="small">明るさ/コントラストをリセット</button>
+        </div>
+        <label class="small">メモ <input id="note" type="text" style="width:100%" /></label>
+        <h2>操作（今できること）</h2>
+        <table id="ops-panel" class="ops small"></table>
+        <h2>画像一覧 <span id="done-count" class="mono small"></span></h2>
+        <ul id="item-list"></ul>
+      </aside>
+    </div>
+  </div>
+
+  <script src="/js/metrics.js"></script>
+  <script src="/js/canvas.js"></script>
+  <script src="/js/tools.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

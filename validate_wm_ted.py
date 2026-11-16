@@ -13,7 +13,7 @@ from wm_gmm import wm_reference_hybrid
 
 p = argparse.ArgumentParser()
 p.add_argument("--dicom", required=True); p.add_argument("--xlsx", required=True)
-p.add_argument("--out", default="wm_ted"); p.add_argument("--lwbna", default="models/brain_lwbna_best.pt")
+p.add_argument("--out", default="wm_ted"); p.add_argument("--lwbna", default="models/brain_unet_best.pt")
 p.add_argument("--all", action="store_true", help="also run series whose slice count differs")
 a = p.parse_args()
 os.makedirs(a.out, exist_ok=True)
@@ -30,7 +30,7 @@ for _, r in c.iterrows():
     match = n_local == n_exp
     if not match and not a.all:
         continue
-    vol, _ = S.load_dicom_series(a.dicom, f"{key}_STIR_Coronal")
+    vol, aff = S.load_dicom_series(a.dicom, f"{key}_STIR_Coronal")
     for off in (-1, 0, 1):
         z = int(r.Slice_no) + off
         out = dict(case=key, n_local=n_local, n_annot=n_exp, count_match=match, slice_no=int(r.Slice_no),
@@ -38,8 +38,9 @@ for _, r in c.iterrows():
         if 0 <= z < vol.shape[2]:
             brain = seg.brain_mask(vol, z)
             if brain is not None and brain[:, :, z].sum() > 0:
-                h = wm_reference_hybrid(vol[:, :, z].astype(float), brain[:, :, z])
-                out.update(wm_auto=h["wm"], wm_peak=h["wm_peak"], wm_gmm=h["wm_gmm"], fallback=h["fallback"],
+                h = wm_reference_hybrid(vol[:, :, z].astype(float), brain[:, :, z], pixel_mm=float(aff[0, 0]))
+                out.update(wm_auto=h["wm"], wm_core=h["wm_core"], core_ok=h["core_ok"], core_px=h["core_px"],
+                           core_n=h["core_n"], pixel_mm=float(aff[0, 0]), wm_hybrid=h["wm_hybrid"], wm_peak=h["wm_peak"], wm_gmm=h["wm_gmm"], fallback=h["fallback"],
                            contaminated=h["contaminated"], dark_pct=h["dark_pct"],
                            brain_frac=100 * brain[:, :, z].mean())
         rows.append(out)
