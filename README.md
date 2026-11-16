@@ -32,13 +32,14 @@ The scripts take either file through `--lwbna`. See the model cards at the end.
 
 ## Example results
 
-**Brain segmentation** — cerebrum mask merged onto coronal STIR (figure made with the
-earlier LWBNA-UNet model):
+**Brain segmentation** — U-Net cerebrum mask merged onto coronal STIR (a scan that
+was not used for training):
 
 ![brain mask merged on STIR](assets/example_brain_mask.png)
 
-**White-matter separation** — white matter (blue) extracted within the brain mask
-(magenta) by the low-intensity histogram peak; its mean is the SIR reference:
+**White-matter value on each slice** — the white-matter core (blue) inside the brain
+mask (magenta); the median of the blue pixels is the white-matter value of that
+slice (`wm_gmm.py`, see below):
 
 ![white matter separation](assets/example_white_matter.png)
 
@@ -168,19 +169,22 @@ and as checks.
    fixed 0.7 mm in most slices and needs extra settings, so the fixed distance
    is used.
 
-![white-matter histogram: peak and curve fit](assets/example_wm_histogram.png)
+![white-matter core and histogram](assets/example_wm_histogram.png)
 
-*Two example slices, showing steps 3–5 (the figure was made before step 6 was
-added). Left: the slice; middle: blue = white matter found by the
-curve fit, red = pixels whose brightness is at the histogram peak, magenta =
-the reader's ROI; right: brightness histogram of the brain pixels (grey bars)
-with the three fitted curves (dashed) and the two estimates.
-**A**: the darkest hump is white matter — the red pixels lie on white matter,
-so the peak (red line) is used; it matches the reader's ROI (purple dotted).
-**B**: a slice with little white matter — white matter is only a low shoulder at
-the left, and the darkest real hump is grey matter: the red pixels lie on the
-cortex. The peak is 112% above the curve-fit value, so the curve-fit value
-(blue line) is used instead, again close to the reader's ROI.*
+*Two example slices. Left: the slice; middle: blue = white-matter core (the
+pixels behind the value), orange = the edge of the white-matter area that was
+removed, magenta = the reader's ROI; right: brightness histogram of the brain
+pixels (grey), of the core (blue) and of the removed edge (orange, stacked on
+the blue), with the three fitted curves (dashed).
+**A**: a typical slice. The removed edge is the bright side of the white-matter
+hump. The core median (443) is 0.6% above the reader's ROI (440); the earlier
+hybrid value was 447.
+**B**: a slice with little white matter. The core is small (286 pixels) but
+above the limit, so its median (631) is used. It is 4.7% below the reader's
+ROI (662); the earlier hybrid value (689) was 4.1% above. On such slices most
+of the white-matter area is edge, so the value would be much too high without
+removing it, but few pixels are left and the reader's ROIs partly lie on the
+edge, so the difference from a reader scatters more than on slice A.*
 
 **Comparison with readers** (thyroid-eye-disease scans of 37 patients who were
 left out of the training of the brain segmenter; one slice per scan, chosen by
@@ -198,9 +202,12 @@ Note that the 0.7 mm rule was chosen after its effect on these scans had been
 seen, so this table is not an independent test of the rule; the 1172-slice
 analysis above was done on other data afterwards.
 
-An earlier check of the hybrid value (earlier LWBNA model) against one reader's
-elliptical ROIs in 19 patients gave +0.2 ± 4.1% (largest 8.6%); it has not been
-repeated with the core median. More detail:
+A second, smaller check does not show this gain: against one reader's
+elliptical ROIs on 20 slices (the set from which examples A and B are taken),
+the core median differs by −2.2 ± 6.5% and the hybrid value by +0.4 ± 4.1%.
+The three largest differences of the core median (−19%, −13%, −10%) are on
+slices with little white matter, where 30–50% of the reader's ROI lies outside
+the core. More detail:
 `Knowledge/white-matter-intensity-any-slice.md` and
 `experimental_results/20261115.md`.
 
